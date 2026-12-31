@@ -46,3 +46,13 @@ class CatalogApplicationTests:
     val response = RestClient.create(s"http://localhost:$port").get().uri("/actuator/health")
       .retrieve().body(classOf[String])
     assertThat(response).contains("UP")
+
+  @Test
+  def discoversApiController(): Unit =
+    val response = RestClient.create(s"http://localhost:$port").get().uri("/api/test")
+      .retrieve().toEntity(classOf[String])
+    assertThat(response.getStatusCode).isEqualTo(HttpStatus.OK)
+    assertThat(response.getBody).isEqualTo("ok")
+    val hello = RestClient.create(s"http://localhost:$port").get().uri("/api/hello")
+      .retrieve().body(classOf[String])
+    assertThat(hello).isEqualTo("hello")

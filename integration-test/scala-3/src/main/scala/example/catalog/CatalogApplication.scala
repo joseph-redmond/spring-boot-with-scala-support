@@ -61,6 +61,15 @@ class CatalogController(service: CatalogService):
   def create(@Valid @RequestBody request: CreateBook): ResponseEntity[Book] =
     ResponseEntity.status(HttpStatus.CREATED).body(service.create(request))
 
+@RestController
+@RequestMapping(value = Array("/api"))
+class ApiController:
+  @GetMapping(value = Array("/test"))
+  def test(): String = "ok"
+
+  @GetMapping(value = Array("/hello"))
+  def hello(): String = "hello"
+
 @RestControllerAdvice
 class CatalogErrors:
   @ExceptionHandler(value = Array(classOf[MethodArgumentNotValidException], classOf[ServerWebInputException]))

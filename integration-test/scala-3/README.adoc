@@ -17,7 +17,8 @@ mvn verify
 java -jar target/scala-catalog-1.0.0.jar
 ----
 
-The application listens on port 8080. For example, send a JSON request to
+The application listens on port 8080. Visit `/api/test` for a simple GET
+response, send a JSON request to
 `POST /books` with `{"title":"Dune"}`, or visit `/actuator/health`.
 Configuration is in `src/main/resources/application.properties`. Override
 `catalog.name` with the `CATALOG_NAME` environment variable or a command-line
@@ -25,6 +26,23 @@ argument such as `--catalog.name=fiction`.
 
 To run the same API with WebFlux and Reactor Netty, use
 `mvn -Preactive clean verify` and run the resulting JAR as shown above.
+
+== Controller routes
+
+The example's `ApiController` is a Scala class annotated with
+`@RestController`. Its package is beneath the application package so
+component scanning finds it. The class-level `/api` mapping and method-level
+`/test` and `/hello` mappings combine to serve `GET /api/test` and
+`GET /api/hello`.
+
+Use `@GetMapping(value = Array("/api/hello"))` to map the full path on a
+method. A value such as `Array("/api", "/hello")` declares two alternative
+paths, `/api` and `/hello`.
+
+For generated projects, select the Spring Web MVC or Spring Reactive Web
+dependency. Place controllers in the application package or a subpackage,
+or configure component scanning explicitly. Use `@RestController` for
+response bodies and Scala `Array` for annotation path values.
 
 == Configuration binding
 
