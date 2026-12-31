@@ -876,6 +876,23 @@ You cannot use constructor binding with beans that are created by the regular Sp
 NOTE: To use constructor binding the class must be compiled with `-parameters`.
 This will happen automatically if you use Spring Boot's Gradle plugin or if you use Maven and `spring-boot-starter-parent`.
 
+For Scala 3 case classes, constructor binding also honors Scala constructor defaults
+and binds missing `Option` values to `None`. Scala immutable lists, vectors,
+sequences, sets, and maps can be bound from the corresponding configuration values.
+If a Scala type argument is erased from the JVM signature, annotate the constructor
+parameter with javadoc:org.springframework.boot.context.properties.bind.BindElementType[]
+to specify the element type, or the value type for a map.
+
+[source,scala]
+----
+import scala.annotation.meta.param
+import org.springframework.boot.context.properties.bind.BindElementType
+
+case class Limits(@(BindElementType @param)(classOf[java.lang.Long]) max: Option[Long])
+----
+
+Scala defaults that require earlier constructor parameters are not supported.
+
 NOTE: The use of javadoc:java.util.Optional[] with javadoc:org.springframework.boot.context.properties.ConfigurationProperties[format=annotation] is not recommended as it is primarily intended for use as a return type.
 As such, it is not well-suited to configuration property injection.
 If you do declare an javadoc:java.util.Optional[] constructor-bound property and it has no value, an empty javadoc:java.util.Optional[] will be bound.

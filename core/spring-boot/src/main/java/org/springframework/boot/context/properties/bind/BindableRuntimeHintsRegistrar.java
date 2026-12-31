@@ -27,6 +27,7 @@ import org.springframework.aot.hint.MemberCategory;
 import org.springframework.aot.hint.ReflectionHints;
 import org.springframework.aot.hint.RuntimeHints;
 import org.springframework.aot.hint.RuntimeHintsRegistrar;
+import org.springframework.aot.hint.TypeReference;
 import org.springframework.boot.context.properties.NestedConfigurationProperty;
 import org.springframework.boot.context.properties.bind.JavaBeanBinder.BeanProperties;
 import org.springframework.boot.context.properties.bind.JavaBeanBinder.BeanProperty;
@@ -185,6 +186,29 @@ public class BindableRuntimeHintsRegistrar implements RuntimeHintsRegistrar {
 
 		private void handleConstructor(ReflectionHints hints) {
 			if (this.bindConstructor != null) {
+				Class<?> declaringClass = this.bindConstructor.getDeclaringClass();
+				Class<?> companion = ScalaBinding.companion(declaringClass);
+				if (companion != null) {
+					hints.registerType(companion);
+					hints.registerType(TypeReference.of("scala.deriving.Mirror$Product"));
+					for (int i = 0; i < this.bindConstructor.getParameterCount(); i++) {
+						Method defaultMethod = ScalaBinding.defaultMethod(declaringClass, i);
+						if (defaultMethod != null) {
+							hints.registerMethod(defaultMethod, ExecutableMode.INVOKE);
+						}
+						Class<?> parameterType = this.bindConstructor.getParameterTypes()[i];
+						if (ScalaBinding.isOption(parameterType)) {
+							hints.registerType(parameterType, MemberCategory.INVOKE_PUBLIC_METHODS);
+						}
+						if (ScalaBinding.isCollection(parameterType)) {
+							hints.registerType(TypeReference.of(ScalaBinding.collectionFactory(parameterType)),
+									MemberCategory.INVOKE_PUBLIC_METHODS);
+							hints.registerType(TypeReference.of("scala.jdk.javaapi.CollectionConverters"),
+									MemberCategory.INVOKE_PUBLIC_METHODS);
+							hints.registerType(TypeReference.of("scala.collection.IterableOnce"));
+						}
+					}
+				}
 				if (KotlinDetector.isKotlinType(this.bindConstructor.getDeclaringClass())) {
 					KotlinDelegate.handleConstructor(hints, this.bindConstructor);
 				}
@@ -208,6 +232,13 @@ public class BindableRuntimeHintsRegistrar implements RuntimeHintsRegistrar {
 			for (int i = 0; i < this.bindConstructor.getParameterCount(); i++) {
 				String propertyName = this.bindConstructor.getParameters()[i].getName();
 				ResolvableType propertyType = ResolvableType.forConstructorParameter(this.bindConstructor, i);
+				BindElementType hint = this.bindConstructor.getParameters()[i].getAnnotation(BindElementType.class);
+				if (hint != null && (ScalaBinding.isOption(propertyType.toClass())
+						|| ScalaBinding.isCollection(propertyType.toClass()))) {
+					if (!isJavaType(hint.value())) {
+						processNested(hint.value(), hints);
+					}
+				}
 				handleProperty(hints, propertyName, propertyType);
 			}
 		}
@@ -268,6 +299,10 @@ public class BindableRuntimeHintsRegistrar implements RuntimeHintsRegistrar {
 		}
 
 		private @Nullable ResolvableType getComponentType(ResolvableType type) {
+			Class<?> raw = type.resolve();
+			if (raw != null && (ScalaBinding.isOption(raw) || ScalaBinding.isCollection(raw))) {
+				return type.getGeneric(raw.getName().endsWith(".Map") ? 1 : 0);
+			}
 			if (type.isArray()) {
 				return type.getComponentType();
 			}
@@ -281,7 +316,9 @@ public class BindableRuntimeHintsRegistrar implements RuntimeHintsRegistrar {
 		}
 
 		private boolean isContainer(ResolvableType type) {
-			return type.isArray() || isCollection(type) || isMap(type);
+			Class<?> raw = type.toClass();
+			return type.isArray() || isCollection(type) || isMap(type) || ScalaBinding.isOption(raw)
+					|| ScalaBinding.isCollection(raw);
 		}
 
 		private boolean isCollection(ResolvableType type) {

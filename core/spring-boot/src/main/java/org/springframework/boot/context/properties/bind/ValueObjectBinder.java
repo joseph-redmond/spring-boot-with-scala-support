@@ -74,10 +74,11 @@ class ValueObjectBinder implements DataObjectBinder {
 			List<ConstructorParameter> parameters = valueObject.getConstructorParameters();
 			List<@Nullable Object> args = new ArrayList<>(parameters.size());
 			boolean bound = false;
-			for (ConstructorParameter parameter : parameters) {
-				Object arg = parameter.bind(propertyBinder);
+			for (int i = 0; i < parameters.size(); i++) {
+				ConstructorParameter parameter = parameters.get(i);
+				Object arg = valueObject.bind(parameter, propertyBinder);
 				bound = bound || arg != null;
-				arg = (arg != null) ? arg : getDefaultValue(context, parameter);
+				arg = (arg != null) ? arg : getDefaultValue(context, valueObject, parameter, i);
 				args.add(arg);
 			}
 			context.clearConfigurationProperty();
@@ -100,8 +101,8 @@ class ValueObjectBinder implements DataObjectBinder {
 		}
 		List<ConstructorParameter> parameters = valueObject.getConstructorParameters();
 		List<@Nullable Object> args = new ArrayList<>(parameters.size());
-		for (ConstructorParameter parameter : parameters) {
-			args.add(getDefaultValue(context, parameter));
+		for (int i = 0; i < parameters.size(); i++) {
+			args.add(getDefaultValue(context, valueObject, parameters.get(i), i));
 		}
 		return valueObject.instantiate(args);
 	}
@@ -116,12 +117,25 @@ class ValueObjectBinder implements DataObjectBinder {
 		}
 	}
 
-	private <T> @Nullable T getDefaultValue(Binder.Context context, ConstructorParameter parameter) {
+	private @Nullable Object getDefaultValue(Binder.Context context, ConstructorParameter parameter) {
 		ResolvableType type = parameter.getType();
 		Annotation[] annotations = parameter.getAnnotations();
 		for (Annotation annotation : annotations) {
 			if (annotation instanceof DefaultValue defaultValueAnnotation) {
 				String[] defaultValue = defaultValueAnnotation.value();
+				if (ScalaBinding.isOption(type.toClass())) {
+					if (defaultValue.length == 0) {
+						return ScalaBinding.option(type.toClass(), null);
+					}
+					ResolvableType element = parameter.getElementType(0);
+					if (element.resolve(Object.class) == Object.class) {
+						throw new IllegalStateException(
+								"Specify @BindElementType for erased Scala value '" + parameter.name + "'");
+					}
+					Object value = convertDefaultValue(context.getConverter(),
+							resolveDefaultValue(context.getPlaceholdersResolver(), defaultValue), element, annotations);
+					return (value != null) ? ScalaBinding.option(type.toClass(), value) : null;
+				}
 				if (defaultValue.length == 0) {
 					return getNewDefaultValueInstanceIfPossible(context, type);
 				}
@@ -130,6 +144,21 @@ class ValueObjectBinder implements DataObjectBinder {
 			}
 		}
 		return context.getConverter().convert(null, type);
+	}
+
+	private @Nullable Object getDefaultValue(Binder.Context context, ValueObject<?> valueObject,
+			ConstructorParameter parameter, int index) {
+		if (valueObject.isScala() && !parameter.hasDefaultValue()) {
+			Method method = ScalaBinding.defaultMethod(valueObject.getType(), index);
+			if (method != null) {
+				return org.springframework.util.ReflectionUtils.invokeMethod(method, null);
+			}
+			Class<?> type = parameter.getType().toClass();
+			if (ScalaBinding.isOption(type)) {
+				return ScalaBinding.option(type, null);
+			}
+		}
+		return getDefaultValue(context, parameter);
 	}
 
 	private String[] resolveDefaultValue(PlaceholdersResolver resolver, String[] defaultValue) {
@@ -205,8 +234,29 @@ class ValueObjectBinder implements DataObjectBinder {
 
 		private final Constructor<T> constructor;
 
+		private final boolean scala;
+
 		protected ValueObject(Constructor<T> constructor) {
 			this.constructor = constructor;
+			this.scala = ScalaBinding.companion(constructor.getDeclaringClass()) != null;
+		}
+
+		boolean isScala() {
+			return this.scala;
+		}
+
+		Class<?> getType() {
+			return this.constructor.getDeclaringClass();
+		}
+
+		@Nullable Object bind(ConstructorParameter parameter, DataObjectPropertyBinder propertyBinder) {
+			if (this.scala && ScalaBinding.isOption(parameter.getType().toClass())) {
+				return parameter.bindScalaOption(propertyBinder);
+			}
+			if (this.scala && ScalaBinding.isCollection(parameter.getType().toClass())) {
+				return parameter.bindScalaCollection(propertyBinder);
+			}
+			return parameter.bind(propertyBinder);
 		}
 
 		T instantiate(List<@Nullable Object> args) {
@@ -386,6 +436,61 @@ class ValueObjectBinder implements DataObjectBinder {
 
 		@Nullable Object bind(DataObjectPropertyBinder propertyBinder) {
 			return propertyBinder.bindProperty(this.name, Bindable.of(this.type).withAnnotations(this.annotations));
+		}
+
+		@Nullable Object bindScalaOption(DataObjectPropertyBinder propertyBinder) {
+			ResolvableType element = getElementType(0);
+			if (element.resolve(Object.class) == Object.class) {
+				checkErasedType(propertyBinder);
+				return null;
+			}
+			Object value = propertyBinder.bindProperty(this.name, Bindable.of(element));
+			return (value != null) ? ScalaBinding.option(this.type.toClass(), value) : null;
+		}
+
+		@Nullable Object bindScalaCollection(DataObjectPropertyBinder propertyBinder) {
+			Class<?> type = this.type.toClass();
+			boolean map = type.getName().endsWith(".Map");
+			ResolvableType element = getElementType(map ? 1 : 0);
+			if (element.resolve(Object.class) == Object.class) {
+				checkErasedType(propertyBinder,
+						map ? Bindable.mapOf(String.class, String.class) : Bindable.listOf(String.class));
+				return null;
+			}
+			ResolvableType collection = map
+					? ResolvableType.forClassWithGenerics(Map.class, this.type.getGeneric(0), element)
+					: ResolvableType.forClassWithGenerics(List.class, element);
+			Object value = propertyBinder.bindProperty(this.name, Bindable.of(collection));
+			return (value != null) ? ScalaBinding.collection(type, value) : null;
+		}
+
+		private ResolvableType getElementType(int index) {
+			ResolvableType element = this.type.getGeneric(index);
+			for (Annotation annotation : this.annotations) {
+				if (annotation instanceof BindElementType hint) {
+					element = ResolvableType.forClass(hint.value());
+				}
+			}
+			return element;
+		}
+
+		private void checkErasedType(DataObjectPropertyBinder propertyBinder) {
+			checkErasedType(propertyBinder, Bindable.of(String.class));
+		}
+
+		private void checkErasedType(DataObjectPropertyBinder propertyBinder, Bindable<?> target) {
+			if (propertyBinder.bindProperty(this.name, target) != null) {
+				throw new IllegalStateException("Specify @BindElementType for erased Scala value '" + this.name + "'");
+			}
+		}
+
+		boolean hasDefaultValue() {
+			for (Annotation annotation : this.annotations) {
+				if (annotation instanceof DefaultValue) {
+					return true;
+				}
+			}
+			return false;
 		}
 
 		Annotation[] getAnnotations() {

@@ -103,6 +103,43 @@ If you want to build everything, use the `build` task:
 $ ./gradlew build
 ----
 
+=== Nix development shell
+
+The Nix flake provides JDK 25, Maven, and Git. The publishing script uses
+the repository's Gradle wrapper and publishes the current working tree to
+Maven Local.
+
+[source,shell]
+----
+$ nix develop
+$ ./scripts/publish-to-maven-local.sh
+----
+
+You can also publish directly from the checkout without entering the shell.
+
+[source,shell]
+----
+$ nix run .#publish-to-maven-local
+----
+
+To keep artifacts in a separate Maven repository, or pass options to Gradle, use
+the following form.
+
+[source,shell]
+----
+$ nix run .#publish-to-maven-local -- --repository /tmp/spring-boot-m2 -- --max-workers=4
+----
+
+Without `--repository`, Gradle uses its normal Maven Local configuration
+(usually `~/.m2/repository`). Set `MAVEN_LOCAL_REPO` to choose another
+location. Publishing builds the artifacts without running the test suite.
+The first build needs network access to download Gradle and dependencies.
+
+Nix only includes Git-tracked files when evaluating a Git checkout. If the
+flake is new and untracked, add `flake.nix` and `flake.lock` to Git first,
+or use `nix develop path:.` from the checkout. The latter can copy local
+build outputs into the Nix store.
+
 
 
 == Guides
